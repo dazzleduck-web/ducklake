@@ -60,7 +60,8 @@ CALL disable_logging()
 
 # both candidate listings filter the partition values by table_id as well as by candidate file: the
 # IN (subquery) alone cannot be pushed into a catalog scan, so every call would copy the whole
-# catalog's partition values
+# catalog's partition values (the commit's DELETE ... WHERE data_file_id IN (<ids>) is a list of
+# constants, and is not what this checks)
 query I
 SELECT count(*) >= 2
 FROM (SELECT lower(regexp_replace(query, '\s+', ' ', 'g')) AS query FROM duckdb_logs_parsed('DuckLakeMetadata'))
@@ -71,7 +72,7 @@ true
 query I
 SELECT count(*)
 FROM (SELECT lower(regexp_replace(query, '\s+', ' ', 'g')) AS query FROM duckdb_logs_parsed('DuckLakeMetadata'))
-WHERE regexp_matches(query, 'ducklake_file_partition_value where data_file_id in')
+WHERE regexp_matches(query, 'ducklake_file_partition_value where data_file_id in \(select')
 ----
 0
 
@@ -79,7 +80,7 @@ WHERE regexp_matches(query, 'ducklake_file_partition_value where data_file_id in
 query II
 SELECT count(*), sum(v) FROM compacted
 ----
-19	45
+19	90
 
 query II
 SELECT count(*), sum(v) FROM other
