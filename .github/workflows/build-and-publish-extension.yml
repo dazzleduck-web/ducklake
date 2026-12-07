@@ -1,6 +1,6 @@
 name: Build and Publish DuckLake Extension
 
-# Builds this branch's DuckLake extension for linux_amd64/linux_arm64, osx_amd64/osx_arm64 and windows_amd64 via
+# Builds this branch's DuckLake extension for linux_amd64/linux_arm64 and windows_amd64 via
 # DuckDB's official extension-ci-tools reusable workflow (the same
 # manylinux-style environment official extensions use, so the binary doesn't
 # link against a newer glibc than downstream runtime images ship), then
@@ -20,7 +20,7 @@ on:
       release_tag:
         description: "Release tag to publish the built extension binaries under"
         required: true
-        default: "v1.5.6-dazzleduck.2"
+        default: "v1.5.6-dazzleduck.6"
 
 permissions:
   contents: write
@@ -35,11 +35,14 @@ jobs:
       # Matches the override ducklake's own CI currently pins (see duckdb/ducklake
       # MainDistributionPipeline.yml); remove once extension-ci-tools' default catches up.
       vcpkg_commit: cd61e1e26a038e82d6550a3ebbe0fbbfe7da78e3
-      # linux_amd64/linux_arm64 go into the Docker images; osx_amd64/osx_arm64 are for running
-      # tests (e.g. dazzleduck-sql-server's CompactionStressTest) against the patch on a Mac;
-      # windows_amd64 (MSVC, matching duckdb_jdbc's Windows library) is for the Windows native
-      # binaries. windows_amd64_mingw is a separate platform that only a MinGW-built DuckDB loads.
-      exclude_archs: "windows_amd64_mingw;wasm_mvp;wasm_eh;wasm_threads"
+      # linux_amd64/linux_arm64 go into the Docker images; windows_amd64 (MSVC, matching
+      # duckdb_jdbc's Windows library) is for the Windows native binaries. windows_amd64_mingw is a
+      # separate platform that only a MinGW-built DuckDB loads.
+      # osx_amd64/osx_arm64 are excluded: GitHub's hosted macos-15 runners were often unavailable
+      # (jobs cancelled after 15 minutes in the queue), and publish needs every build to succeed.
+      # To test the patch on a Mac (e.g. dazzleduck-sql-server's CompactionStressTest), build it
+      # locally, or drop the two entries here when runners are available again.
+      exclude_archs: "windows_amd64_mingw;wasm_mvp;wasm_eh;wasm_threads;osx_amd64;osx_arm64"
       reduced_ci_mode: disabled
 
   publish:
@@ -78,6 +81,6 @@ jobs:
             gh release create "${{ inputs.release_tag }}" release-assets/*.duckdb_extension \
               --repo dazzleduck-web/ducklake \
               --title "${{ inputs.release_tag }}" \
-              --notes "Patched DuckLake extension for DuckDB ${{ inputs.duckdb_version }}: backports duckdb/ducklake#1453, #1482 and #1484, plus rowid file pruning (duckdb/ducklake discussion #1389) and ducklake_backfill_row_id_stats. Built from ${{ github.sha }} on ${{ github.ref_name }}." \
+              --notes "Patched DuckLake extension for DuckDB ${{ inputs.duckdb_version }}, built from ${{ github.sha }} on ${{ github.ref_name }}. The patches it carries are the commits on that branch; see dazzleduck-sql-server's DUCKLAKE_PATCH.md for what each fixes." \
               --target "${{ github.sha }}"
           fi
