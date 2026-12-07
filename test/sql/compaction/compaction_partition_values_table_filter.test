@@ -1,0 +1,88 @@
+# name: test/sql/compaction/compaction_partition_values_table_filter.test
+# description: A capped merge_adjacent_files call and a rewrite_data_files call read the partition values of their own table only, with a filter a catalog scanner can push down
+# group: [compaction]
+
+require ducklake
+
+require parquet
+
+test-env DUCKLAKE_CONNECTION __TEST_DIR__/{UUID}.db
+
+test-env DATA_PATH __TEST_DIR__
+
+statement ok
+ATTACH 'ducklake:${DUCKLAKE_CONNECTION}' AS ducklake (DATA_PATH '${DATA_PATH}/compaction_partition_values_table_filter/', DATA_INLINING_ROW_LIMIT 0)
+
+statement ok
+USE ducklake;
+
+statement ok
+CALL ducklake.set_option('target_file_size', '2KB');
+
+# two partitioned tables, so a call that read every table's partition values would see the other one's
+statement ok
+CREATE TABLE compacted (p INTEGER, v INTEGER);
+
+statement ok
+CREATE TABLE other (p INTEGER, v INTEGER);
+
+statement ok
+ALTER TABLE compacted SET PARTITIONED BY (p);
+
+statement ok
+ALTER TABLE other SET PARTITIONED BY (p);
+
+loop i 0 10
+
+statement ok
+INSERT INTO compacted VALUES (1, ${i}), (2, ${i});
+
+statement ok
+INSERT INTO other VALUES (1, ${i}), (2, ${i});
+
+endloop
+
+# a delete file on one of the files, so rewrite_data_files has a candidate
+statement ok
+DELETE FROM compacted WHERE p = 1 AND v = 0;
+
+statement ok
+CALL enable_logging('DuckLakeMetadata')
+
+statement ok
+CALL ducklake_merge_adjacent_files('ducklake', 'compacted', max_compacted_files => 1)
+
+statement ok
+CALL ducklake_rewrite_data_files('ducklake', 'compacted', delete_threshold => 0)
+
+statement ok
+CALL disable_logging()
+
+# both candidate listings filter the partition values by table_id as well as by candidate file: the
+# IN (subquery) alone cannot be pushed into a catalog scan, so every call would copy the whole
+# catalog's partition values (the commit's DELETE ... WHERE data_file_id IN (<ids>) is a list of
+# constants, and is not what this checks)
+query I
+SELECT count(*) >= 2
+FROM (SELECT lower(regexp_replace(query, '\s+', ' ', 'g')) AS query FROM duckdb_logs_parsed('DuckLakeMetadata'))
+WHERE regexp_matches(query, 'ducklake_file_partition_value where table_id=\d+ and data_file_id in \(select data_file_id from candidate_files\)')
+----
+true
+
+query I
+SELECT count(*)
+FROM (SELECT lower(regexp_replace(query, '\s+', ' ', 'g')) AS query FROM duckdb_logs_parsed('DuckLakeMetadata'))
+WHERE regexp_matches(query, 'ducklake_file_partition_value where data_file_id in \(select')
+----
+0
+
+# the data is unchanged
+query II
+SELECT count(*), sum(v) FROM compacted
+----
+19	90
+
+query II
+SELECT count(*), sum(v) FROM other
+----
+20	90

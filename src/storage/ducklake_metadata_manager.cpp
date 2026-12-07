@@ -2214,7 +2214,10 @@ vector<DuckLakeCompactionFileEntry> DuckLakeMetadataManager::GetFilesForCompacti
 			    inlined_deletions_filter, target, max_chunks, target);
 			data_file_source = R"(candidate_files
 JOIN {METADATA_CATALOG}.ducklake_data_file data USING (data_file_id))";
-			partition_value_filter = "\n\tWHERE data_file_id IN (SELECT data_file_id FROM candidate_files)";
+			// Keep the table_id filter: the postgres scanner cannot push down the IN (subquery), so without a
+			// column-versus-constant filter it would copy the whole catalog's partition values for every call.
+			partition_value_filter = StringUtil::Format(
+			    "\n\tWHERE table_id=%d AND data_file_id IN (SELECT data_file_id FROM candidate_files)", table_id.index);
 			row_id_stats_filter = " AND data_file_id IN (SELECT data_file_id FROM candidate_files)";
 		}
 	} else if (type == CompactionType::REWRITE_DELETES) {
@@ -2247,7 +2250,9 @@ JOIN {METADATA_CATALOG}.ducklake_data_file data USING (data_file_id))";
 		data_file_source = R"(candidate_files
 JOIN {METADATA_CATALOG}.ducklake_data_file data USING (data_file_id))";
 		delete_file_filter = " AND end_snapshot IS NULL";
-		partition_value_filter = "\n\tWHERE data_file_id IN (SELECT data_file_id FROM candidate_files)";
+		// As for the capped merge above: keep table_id so the scanner can push a filter down.
+		partition_value_filter = StringUtil::Format(
+		    "\n\tWHERE table_id=%d AND data_file_id IN (SELECT data_file_id FROM candidate_files)", table_id.index);
 	}
 
 	auto query = StringUtil::Format(R"(
